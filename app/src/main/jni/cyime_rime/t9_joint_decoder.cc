@@ -1548,16 +1548,13 @@ bool T9DecodeJoint(const T9ScriptQuery& q, const T9ScriptOptions& o, bool (*is_n
   }
   // Whole-input dictionary phrases bypass the prefix beam (26-key initials: the beam ranks prefixes by
   // single-character weight and can drop 化妆品 for hzp before the word model sees it).
-  const size_t whole_phrases = rime::fork_t9::WholeInputPhrasesBudget(
-      o.t9_whole_input_phrases_, nine_keys, !shorthand, total);
-  if (whole_phrases > 0) {
-    const size_t min_end = o.t9_whole_input_phrases_ > 0 ? 0 : total;
-    auto whole = dict->Lookup(syllables, 0, &q.translator->blacklist(), false, 0.0, min_end, false, false);
+  if (o.t9_whole_input_phrases_ > 0) {
+    auto whole = dict->Lookup(syllables, 0, &q.translator->blacklist(), false, 0.0, 0, false, false);
     if (whole) {
       auto bucket = whole->find(static_cast<int>(total));
       if (bucket != whole->end()) {
         auto& list = graph[0][static_cast<int>(total)];
-        for (size_t n = 0; n < whole_phrases && !bucket->second.exhausted(); ++n) {
+        for (size_t n = 0; n < o.t9_whole_input_phrases_ && !bucket->second.exhausted(); ++n) {
           auto entry = bucket->second.Peek();
           if (!entry->IsPredictiveMatch() && q.TonesAllow(0, total, *entry) &&
               std::none_of(list.begin(), list.end(), [&](const an<DictEntry>& x) { return x->text == entry->text; }))
