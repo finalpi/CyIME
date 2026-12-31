@@ -45,7 +45,7 @@ class ForkT9OptimizationsTest {
     @Test
     fun wakeupBridgeNotifiesAndUnregistersCleanly() {
         var calls = 0
-        val listener = { calls++ }
+        val listener: () -> Unit = { calls += 1 }
         ForkT9Wakeup.register(listener)
         try {
             ForkT9Wakeup.notifyReady()
