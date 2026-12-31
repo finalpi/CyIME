@@ -2285,7 +2285,6 @@ class RimeEngine {
     }
 
     @androidx.annotation.WorkerThread
-    @androidx.annotation.WorkerThread
     internal fun replaceQueuedT9DigitsAndSelect(
         digits: String,
         pinyin: String,
@@ -2305,6 +2304,7 @@ class RimeEngine {
         withDisplayPreedit(nativeGetProcessResult(processed))
     }
 
+    @androidx.annotation.WorkerThread
     internal fun selectQueuedT9Pinyin(pinyin: String, digitLength: Int): RimeProcessResult? = mutateLocked {
         if (!isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@mutateLocked null
         val before = nativeGetInput().orEmpty()

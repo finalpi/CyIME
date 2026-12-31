@@ -3227,7 +3227,7 @@ fun KeyboardView(
                                     onStroke = ::addCandidateStroke,
                                     onDrawing = { strokeDrawing = it },
                                     onInk = ::updateCandidateStrokeInk,
-                                    isT9 = isT9Layout,
+                                    isT9 = keyboardState is KeyboardLayoutState.T9Pinyin,
                                 )
                             ) {
                             KeyboardLayoutScreen(
