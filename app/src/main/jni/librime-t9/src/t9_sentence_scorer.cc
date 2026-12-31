@@ -1,5 +1,6 @@
 #ifndef T9_ALGO_ONLY_BUILD
 #include "t9_sentence_scorer.h"
+#include "fork_t9_tuning.h"
 #include "learned_context.h"
 #include "number_before.h"
 #include "sentence_context.h"
@@ -228,7 +229,7 @@ struct SentenceScorer {
     if (own && own->vocabulary() == vocabulary.size() && own->places() >= 126) return;
     own.reset();
     Ort::SessionOptions options;
-    const int threads = kv ? 2 : 1;
+    const int threads = rime::fork_t9::ScorerThreads(kv);
     options.SetIntraOpNumThreads(threads);
     options.SetInterOpNumThreads(1);
     options.SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
@@ -484,7 +485,7 @@ struct SentenceScorer {
     double total = 0;
     for (size_t i = 0; i < batch; ++i) total += values[i];
     if (!std::isfinite(total)) throw std::runtime_error("non-finite T9 sentence score");
-    if (scores.size() >= 2048) scores.clear();
+    rime::fork_t9::PruneScoreCache(scores, 2048);
     scores.emplace(text, total);
     return total;
   }
@@ -701,11 +702,18 @@ class AsyncScorer {
       }
       lock.lock();
       processed = generation;
+      bool notify_ready = false;
       if (generation == generation_) {
         loaded_ = has_instance && !failed;
         failed_ = failed;
         result_ = std::move(result);
         ready_ = !failed;
+        notify_ready = ready_;
+      }
+      if (notify_ready) {
+        lock.unlock();
+        rime::fork_t9::NotifyScorerReady();
+        lock.lock();
       }
     }
   }

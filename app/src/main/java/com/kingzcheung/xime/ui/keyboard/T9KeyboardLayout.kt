@@ -664,21 +664,23 @@ private fun T9KeyboardContent(
                 val fullWidth = LocalKeyboardPunctuation.current?.full ?: true
                 val t9SideSymbols = customSymbols
                     ?: remember(configVersion, fullWidth) { SideSymbolTarget.T9.defaults(fullWidth) }
-                val displayItems: List<String> = if (showCandidates) {
-                    // 相近读音不再加 ≈，改下划线和浅色（T9CandidateItem.approximate，用户 11-13）。
-                    currentFirstOptions.map { it.label }
-                } else {
-                    t9SideSymbols
+                val displayItems: List<String> = remember(showCandidates, currentFirstOptions, t9SideSymbols) {
+                    if (showCandidates) {
+                        // 相近读音不再加 ≈，改下划线和浅色（T9CandidateItem.approximate，用户 11-13）。
+                        currentFirstOptions.map { it.label }
+                    } else {
+                        t9SideSymbols
+                    }
                 }
                 // One four-slot scale for letters and syllables, independent of option count.
+                val densityState = LocalDensity.current
                 val metrics = t9CandidateMetrics(maxWidth.value, maxHeight.value,
-                    LocalDensity.current.fontScale, rememberCandidateTextSize().toFloat(),
+                    densityState.fontScale, rememberCandidateTextSize().toFloat(),
                     keyContentScale(maxWidth.value, maxHeight.value / 4f))
-                val sample = rememberTextMeasurer().measure("shuang",
-                    TextStyle(fontSize = metrics.fontSizeSp.sp, fontFamily = AppFonts.candidateFontFamily),
-                    maxLines = 1, softWrap = false)
-                val availableTextWidth = with(LocalDensity.current) { (maxWidth - 8.dp).toPx() }.coerceAtLeast(1f)
-                val candidateFontSize = metrics.fontSizeSp * minOf(1f, availableTextWidth / sample.size.width.coerceAtLeast(1))
+                val availableTextWidth = with(densityState) { (maxWidth - 8.dp).toPx() }.coerceAtLeast(1f)
+                val candidateFontSize = ForkT9Perf.rememberRailSymbolFontSize(
+                    metrics.fontSizeSp, availableTextWidth, densityState.fontScale, densityState.density
+                )
                 // 超出四格时右缘显示滚动条；空闲的符号列末尾放「编辑」，点开这一栏的符号设置。
                 val railState = androidx.compose.foundation.lazy.rememberLazyListState()
                 // 符号列滑下去后开始打字，拼音列要从第一个起；读音换了（选完一段到下一段、又按了键）也回到第一个
@@ -691,7 +693,7 @@ private fun T9KeyboardContent(
                         .railScrollIndicator(railState, keyTextColor.copy(alpha = 0.35f)),
                     verticalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
-                    itemsIndexed(displayItems) { index, item ->
+                    itemsIndexed(displayItems, key = { index, item -> ForkT9Perf.railItemKey(showCandidates, index, item) }) { index, item ->
                         val option = currentFirstOptions.getOrNull(index).takeIf { showCandidates }
                         // 「下一项」换了高亮时，左栏标出高亮候选的第一个音节（用户 10-27：和候选栏、编码一致）。
                         val explicitSelection = controller.leftPanelState == T9InputController.LeftPanelState.SELECTION &&

@@ -146,6 +146,7 @@ internal fun Modifier.keyboardStrokeAssistGesture(
     onStroke: (Char) -> Unit,
     onDrawing: (Boolean) -> Unit = {},
     onInk: (Offset?) -> Unit = {},
+    isT9: Boolean = false,
 ): Modifier = if (!enabled) this else composed {
     val current = rememberUpdatedState(onStroke)
     val drawing = rememberUpdatedState(onDrawing)
@@ -162,9 +163,7 @@ internal fun Modifier.keyboardStrokeAssistGesture(
             val down = first.changes.firstOrNull { it.pressed } ?: return@awaitEachGesture
             val boxHeight = size.height.toFloat()
             val boxWidth = size.width.toFloat()
-            // 避开底排空格/Ctrl 起笔与右侧删除键区域起笔，避免抢走删除键上下滑清空和底排按住手势。
-            if (boxHeight > 0f && down.position.y >= boxHeight * 0.78f) return@awaitEachGesture
-            if (boxWidth > 0f && down.position.x >= boxWidth * 0.84f && down.position.y >= boxHeight * 0.48f) return@awaitEachGesture
+            if (ForkT9Assist.shouldRejectStrokeOrigin(down.position.x, down.position.y, boxWidth, boxHeight, isT9)) return@awaitEachGesture
             val downId = down.id
             val downPos = down.position
             val downUptime = down.uptimeMillis

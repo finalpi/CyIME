@@ -31,6 +31,7 @@
 #include "t9_patch_utils.h"
 #include "t9_suppression.h"
 #include "t9_sentence_scorer.h"
+#include "fork_t9_tuning.h"
 #include "t9_ngram_model.h"
 #include "t9_pinyin_map.h"
 #include <jni.h>
@@ -4998,6 +4999,47 @@ Java_com_kingzcheung_xime_rime_RimeEngine_nativeInstallSignalHandler(
     g_signal_handler_installed = true;
     LOGI("native crash signal handler installed, log: %s", log_path.c_str());
     env->ReleaseStringUTFChars(user_data_dir, user_dir);
+}
+
+static JavaVM* g_fork_t9_jvm = nullptr;
+static jclass g_fork_t9_engine_cls = nullptr;
+static jmethodID g_fork_t9_ready_mid = nullptr;
+
+static void ForkT9ScorerReadyTrampoline() {
+    JavaVM* vm = g_fork_t9_jvm;
+    jclass cls = g_fork_t9_engine_cls;
+    jmethodID mid = g_fork_t9_ready_mid;
+    if (!vm || !cls || !mid) return;
+    JNIEnv* env = nullptr;
+    bool attached = false;
+    jint status = vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
+    if (status == JNI_EDETACHED) {
+        if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK || !env) return;
+        attached = true;
+    } else if (status != JNI_OK || !env) {
+        return;
+    }
+    env->CallStaticVoidMethod(cls, mid);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (attached) vm->DetachCurrentThread();
+}
+
+JNIEXPORT void JNICALL
+Java_com_kingzcheung_xime_rime_RimeEngine_nativeInitT9ScorerWakeup(JNIEnv* env, jclass clazz) {
+    if (g_fork_t9_ready_mid) return;
+    JavaVM* vm = nullptr;
+    if (env->GetJavaVM(&vm) != JNI_OK || !vm) return;
+    jmethodID mid = env->GetStaticMethodID(clazz, "onNativeT9ScorerReady", "()V");
+    if (!mid) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        return;
+    }
+    jclass global_cls = static_cast<jclass>(env->NewGlobalRef(clazz));
+    if (!global_cls) return;
+    g_fork_t9_jvm = vm;
+    g_fork_t9_engine_cls = global_cls;
+    g_fork_t9_ready_mid = mid;
+    rime::fork_t9::SetScorerReadyCallback(&ForkT9ScorerReadyTrampoline);
 }
 
 } // extern "C"

@@ -476,3 +476,5 @@ dependencies {
         }
     }
 }
+
+apply(from = "build-logic/tasks-fork-t9.gradle.kts")

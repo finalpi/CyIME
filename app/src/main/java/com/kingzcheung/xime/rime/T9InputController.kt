@@ -198,11 +198,13 @@ class T9InputController(
 
     /** Dispose local callbacks without cancelling the service's shared input queue. */
     fun close() {
+        ForkT9Wakeup.unregister(scorerWakeup)
         synchronized(enqueueLock) {
             closed = true
             inputEpoch.incrementAndGet()
             if (ownsQueue) commands.close()
         }
+        refinementAwaitingScorer = false
         mainHandler.removeCallbacksAndMessages(null)
     }
 
@@ -269,6 +271,9 @@ class T9InputController(
 
     /** An accepted commit ends the old composition, not the editor or already queued next keys. */
     internal fun resetDisplayAfterCommit() {
+        refinementAwaitingScorer = false
+        refinementPoll?.let(mainHandler::removeCallbacks)
+        refinementPoll = null
         uiGeneration.incrementAndGet()
         glideLine = null
         _selectionHistory = emptyList()
@@ -333,6 +338,21 @@ class T9InputController(
         data.panel.state == LeftPanelState.IDLE && com.kingzcheung.xime.service.t9Flicked(data.result.inputText)
 
     private var refinementPoll: Runnable? = null
+    private var refinementAwaitingScorer = false
+    private val scorerWakeup: () -> Unit = {
+        mainHandler.post {
+            if (!closed && refinementAwaitingScorer) {
+                refinementPoll?.let { poll ->
+                    refinementAwaitingScorer = false
+                    mainHandler.removeCallbacks(poll)
+                    poll.run()
+                }
+            }
+        }
+    }
+    init {
+        ForkT9Wakeup.register(scorerWakeup)
+    }
     /** 短的编码等人按自己的节奏停下来再整理，打字途中不换首选；只重挑首选的那一步连着慢了就先不做。 */
     private val pause = com.kingzcheung.xime.service.OmissionPause()
 
@@ -392,6 +412,7 @@ class T9InputController(
             }
         }
         refinementPoll = poll
+        refinementAwaitingScorer = since != null || (!afterDelete && data.result.inputText.length >= SHORT_DIGITS)
         mainHandler.postDelayed(poll, when {
             since != null -> synchronized(pause) { pause.askAgainMs(now - since) }
             // 连着退格的，等退完再整理：退一个换一次首选，看着乱跳。
@@ -598,12 +619,11 @@ class T9InputController(
         glideLine = null
         val glideCode = option.glideCode
         if (glideCode != null) {
-            // 滑行带出的读音：打入的数字串换成它所在的编码，再选它，后面的键照这串编码拼（#582）。
+            // 滑行带出的读音：单次持锁批量替换编码并选音节，避免逐键构造中间结果（#582 + Fork T9 优化）。
             val context = leftContext()
             enqueueInput("t9-syllable") { admission, epoch ->
-                rimeEngine.clearQueuedT9Composition()
-                for (digit in glideCode) rimeEngine.processQueuedT9KeyAndGetResult(digit.code, context) ?: return@enqueueInput
-                val result = rimeEngine.selectQueuedT9Pinyin(option.spelling, option.digitLength) ?: return@enqueueInput
+                val result = rimeEngine.replaceQueuedT9DigitsAndSelect(glideCode, option.spelling, option.digitLength, context)
+                    ?: return@enqueueInput
                 refreshOnBackground(result = result, admission = admission, epoch = epoch)
             }
             return
@@ -768,6 +788,9 @@ class T9InputController(
      * 按键处理，清空在其后执行（与后续按键同队列保序），主线程零等待（方案 B）。
      */
     fun clearAll() {
+        refinementAwaitingScorer = false
+        refinementPoll?.let(mainHandler::removeCallbacks)
+        refinementPoll = null
         inputEpoch.incrementAndGet()
         glideLine = null
         uiGeneration.incrementAndGet()

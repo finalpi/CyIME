@@ -3,6 +3,7 @@
 // cmake/T9JointDecoder.inc, compiled inside Rime's script translator.
 #include "t9_joint_decoder.h"
 #include "rest_of_keys.h"
+#include <fork_t9_tuning.h>
 
 #include <algorithm>
 #include <iterator>
@@ -3227,14 +3228,15 @@ bool T9DecodeJoint(const T9ScriptQuery& q, const T9ScriptOptions& o, bool (*is_n
   // Input that can end in a sentence-final particle (吗, 呢, 吧…: one of the first sentences ends with one) is
   // most likely typed to its end, so the end of the sentence counts there: 我们吗 over 我们那, 礼貌吗 over
   // 礼貌嘛. Other input keeps t9/ngram_eos_weight; it may still be typed on.
-  if (o.t9_ngram_ && o.t9_final_particles_ && o.t9_particle_eos_weight_ > 0) {
+  const double particle_eos = rime::fork_t9::ParticleEosWeight(o.t9_particle_eos_weight_, T9InPause());
+  if (o.t9_ngram_ && o.t9_final_particles_ && particle_eos > 0) {
     const size_t window = std::min<size_t>(final.size(), 3);
     const bool particle_end = std::any_of(final.begin(), final.begin() + window, [&](const auto& ranked) {
       return ranked.second->entry && o.t9_final_particles_->count(ranked.second->entry->text);
     });
     if (particle_end) {
       for (auto& ranked : final)
-        ranked.first += o.t9_particle_eos_weight_ *
+        ranked.first += particle_eos *
             o.t9_ngram_->LogProb3(ranked.second->lm_prev, ranked.second->lm_id, o.t9_ngram_->Eos());
       std::stable_sort(final.begin(), final.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
     }

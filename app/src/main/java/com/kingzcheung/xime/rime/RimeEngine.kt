@@ -142,7 +142,17 @@ class RimeEngine {
 
         init {
             System.loadLibrary("rime_jni")
+            runCatching { nativeInitT9ScorerWakeup() }
         }
+
+        @JvmStatic
+        @androidx.annotation.Keep
+        fun onNativeT9ScorerReady() {
+            ForkT9Wakeup.notifyReady()
+        }
+
+        @JvmStatic
+        private external fun nativeInitT9ScorerWakeup()
 
         fun getInstance(): RimeEngine {
             return instance ?: synchronized(this) {
@@ -2275,6 +2285,26 @@ class RimeEngine {
     }
 
     @androidx.annotation.WorkerThread
+    @androidx.annotation.WorkerThread
+    internal fun replaceQueuedT9DigitsAndSelect(
+        digits: String,
+        pinyin: String,
+        digitLength: Int,
+        leftContext: String? = null,
+    ): RimeProcessResult? = mutateLocked {
+        if (!isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@mutateLocked null
+        nativeT9ClearComposition(1)
+        setLeftContext(leftContext)
+        for (digit in digits) {
+            processQueuedT9Key(digit.code)
+        }
+        val before = nativeGetInput().orEmpty()
+        val processed = nativeT9SelectPinyinDirect(pinyin, digitLength)
+        nativeT9FlushRimeInput()
+        moveTouchWithRail(before)
+        withDisplayPreedit(nativeGetProcessResult(processed))
+    }
+
     internal fun selectQueuedT9Pinyin(pinyin: String, digitLength: Int): RimeProcessResult? = mutateLocked {
         if (!isInitialized || !nativeHasSession() || nativeIsMaintaining()) return@mutateLocked null
         val before = nativeGetInput().orEmpty()
