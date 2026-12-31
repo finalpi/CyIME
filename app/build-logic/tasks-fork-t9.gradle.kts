@@ -5,13 +5,12 @@ val forkArm64Only = providers.gradleProperty("forkArm64Only").orNull == "true"
 if (forkArm64Only) {
     val androidExt = extensions.getByName("android")
 
-    // Restrict defaultConfig.ndk.abiFilters to arm64-v8a only.
+    // Clear defaultConfig.ndk.abiFilters because AGP forbids combining it with splits.abi when universalApk=false.
     val defaultConfig = androidExt.javaClass.getMethod("getDefaultConfig").invoke(androidExt)
     val ndk = defaultConfig.javaClass.getMethod("getNdk").invoke(defaultConfig)
     @Suppress("UNCHECKED_CAST")
     val abiFilters = ndk.javaClass.getMethod("getAbiFilters").invoke(ndk) as MutableSet<String>
     abiFilters.clear()
-    abiFilters.add("arm64-v8a")
 
     // Restrict splits.abi to arm64-v8a only and disable universal APK.
     val splits = androidExt.javaClass.getMethod("getSplits").invoke(androidExt)
