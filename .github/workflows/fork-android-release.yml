@@ -1,0 +1,235 @@
+name: Fork Android Release (arm64-v8a)
+
+on:
+  workflow_dispatch:
+    inputs:
+      force_build:
+        description: Force rebuild and republish release even if tag already exists
+        type: boolean
+        default: true
+  push:
+    branches:
+      - main
+    tags:
+      - '[0-9]*.*.*'
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fork-cyime-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Resolve Upstream Version & Check Build Needed
+    runs-on: ubuntu-latest
+    outputs:
+      should_build: ${{ steps.resolve.outputs.should_build }}
+      version: ${{ steps.resolve.outputs.version }}
+      version_code: ${{ steps.resolve.outputs.version_code }}
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version and decide whether to build
+        id: resolve
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          FORCE_BUILD: ${{ github.event.inputs.force_build }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)
+          version_code=$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' app/build.gradle.kts | head -n 1)
+          if [[ -z "$version" || -z "$version_code" ]]; then
+            echo "Failed to parse versionName/versionCode from app/build.gradle.kts" >&2
+            exit 1
+          fi
+
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" && -n "${GITHUB_REF_NAME:-}" ]]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            tag="${version}"
+          fi
+
+          should_build="false"
+          if [[ "$EVENT_NAME" == "workflow_dispatch" || "${GITHUB_REF_TYPE:-}" == "tag" || "${FORCE_BUILD:-}" == "true" ]]; then
+            should_build="true"
+            echo "Build triggered by ${EVENT_NAME} (${tag})."
+          elif ! gh release view "$tag" >/dev/null 2>&1; then
+            should_build="true"
+            echo "Release ${tag} does not exist yet; building."
+          elif [[ -z "${BEFORE_SHA:-}" || "${BEFORE_SHA}" == "0000000000000000000000000000000000000000" ]]; then
+            should_build="true"
+            echo "No previous SHA; building."
+          else
+            changed=$(git diff --name-only "${BEFORE_SHA}" "${GITHUB_SHA}" || true)
+            if printf '%s\n' "$changed" | grep -Eq '^(app/|patches/|plugin-core/|scripts/|gradle/|build\.gradle\.kts|settings\.gradle\.kts|\.github/workflows/fork-android-release\.yml)'; then
+              should_build="true"
+              echo "App/native/workflow files changed; rebuilding ${tag}."
+            else
+              echo "Only docs/non-build files changed and ${tag} already exists; skipping."
+            fi
+          fi
+
+          echo "should_build=${should_build}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${version_code}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
+  build-arm64:
+    name: Build & Release Fork APK (arm64-v8a)
+    needs: check
+    if: needs.check.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Install NDK
+        run: |
+          sdkmanager "ndk;29.0.14206865"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build
+
+      - name: Cache native deps
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/src/main/jni/onnxruntime
+            app/src/main/jniLibs/**/libonnxruntime.so
+          key: fork-native-${{ runner.os }}-${{ hashFiles('app/build-logic/tasks-native.gradle.kts') }}
+          restore-keys: |
+            fork-native-${{ runner.os }}-
+
+      - name: Download native deps (ONNX Runtime)
+        run: |
+          chmod +x gradlew
+          ./gradlew downloadOnnx --no-daemon
+
+      - name: Cache CMake build (arm64-v8a)
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/.cxx
+            app/src/main/jni/boost
+            app/src/main/jni/boost-*.tar.xz
+          key: fork-cmake-arm64-${{ runner.os }}-${{ hashFiles('app/src/main/jni/CMakeLists.txt') }}
+          restore-keys: |
+            fork-cmake-arm64-${{ runner.os }}-
+
+      - name: Run Unit Tests
+        run: ./gradlew :app:testDebugUnitTest :plugin-core:testDebugUnitTest -PforkArm64Only=true --no-daemon
+
+      - name: Setup signing keystore
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          ALIAS: ${{ secrets.ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [[ -z "$SIGNING_KEY" || -z "$KEY_STORE_PASSWORD" || -z "$ALIAS" || -z "$KEY_PASSWORD" ]]; then
+            echo "Missing signing secrets (SIGNING_KEY / KEY_STORE_PASSWORD / ALIAS / KEY_PASSWORD)" >&2
+            exit 1
+          fi
+          cat > app/keystore.properties <<EOF
+          keyBase64=${SIGNING_KEY}
+          storePassword=${KEY_STORE_PASSWORD}
+          keyAlias=${ALIAS}
+          keyPassword=${KEY_PASSWORD}
+          EOF
+
+      - name: Build Signed Release APK (arm64-v8a)
+        run: ./gradlew assembleRelease -PforkArm64Only=true --no-daemon
+
+      - name: Package & Verify APK Signature
+        id: pkg
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          apk=$(find app/build/outputs/apk/release -maxdepth 2 -name "CyIME-*-arm64-v8a.apk" -type f | sort | head -n 1)
+          if [[ -z "$apk" ]]; then
+            echo "No release APK found!" >&2
+            ls -la app/build/outputs/apk/release/ || true
+            exit 1
+          fi
+          base_name=$(basename "$apk")
+          target_name="${base_name%.apk}-fork-t9.apk"
+          cp "$apk" "dist/${target_name}"
+
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | tail -1)
+          OUT=$("$APKSIGNER" verify --verbose --min-sdk-version 23 --print-certs "dist/${target_name}")
+          echo "$OUT" | grep -q 'Verified using v1 scheme (JAR signing): true'
+          echo "$OUT" | grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true'
+
+          sha=$(sha256sum "dist/${target_name}" | awk '{print $1}')
+          printf '%s  %s\n' "$sha" "$target_name" > "dist/${target_name}.sha256"
+          echo "apk_name=${target_name}" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=${sha}" >> "$GITHUB_OUTPUT"
+          echo "Verified APK: dist/${target_name} (sha256=${sha})"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.check.outputs.version }}
+          VERSION_CODE: ${{ needs.check.outputs.version_code }}
+          TAG: ${{ needs.check.outputs.tag }}
+          APK_NAME: ${{ steps.pkg.outputs.apk_name }}
+          APK_SHA256: ${{ steps.pkg.outputs.apk_sha256 }}
+        run: |
+          set -euo pipefail
+          title="CyIME ${VERSION} (T9 Fork · arm64-v8a)"
+          cat > release_notes.md <<EOF
+          ## ${title}
+
+          - 对齐上游版本：\`${VERSION}\`（versionCode \`${VERSION_CODE}\`，commit \`${GITHUB_SHA::8}\`）
+          - 全拼九键专属性能优化与输入体验增强（独立模块 + 最小 Hook，低冲突跟随上游）：
+            1. **事件驱动唤醒替代轮询**：C++ \`AsyncScorer\` 完成重排后通过 JNI 回调直通 \`T9InputController\`，消除停顿重排 16~100ms 轮询尾延迟。
+            2. **长句缓存与推理调优**：\`scores\` 缓存满额半淘汰防缓存击穿，Android 6+ 核设备 ONNX 线程数自适应 3 线程。
+            3. **仅停顿后生效的句尾语气词规则**：打字途中保持关闭（不误伤「我把/你那」），停顿重排阶段自动启用增强「我们吗/礼貌吗/好吧」首选。
+            4. **左栏零重复文本排版测量 & 稳定 Key**：\`ForkT9Perf\` 记忆化参考文本测量，\`LazyColumn\` 加稳定 key 减少连击重组。
+            5. **滑行左栏切读音单次持锁批量写入**：消除切换读音时逐键重放与中间结果构造开销。
+            6. **九键划笔画防误触（#1373）**：九键模式下划笔画自动避开左侧拼音栏与右侧功能键整列，仅数字主键区触发。
+            7. **\`arm64-v8a\` 专版精简构建**：保留 v1 + v2 双签名，应用内可直接下载最新 \`v11b\` 旗舰模型与 \`t9-second\` 第二意见模型。
+
+          ---
+          APK: \`${APK_NAME}\` · SHA-256: \`${APK_SHA256}\`
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$title" --notes-file release_notes.md --latest
+            gh release upload "$TAG" "dist/${APK_NAME}" "dist/${APK_NAME}.sha256" --clobber
+          else
+            gh release create "$TAG" "dist/${APK_NAME}" "dist/${APK_NAME}.sha256" \
+              --target "$GITHUB_SHA" \
+              --title "$title" \
+              --notes-file release_notes.md \
+              --latest
+          fi
