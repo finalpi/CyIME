@@ -163,12 +163,15 @@ jobs:
           ALIAS: ${{ secrets.ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          set -euo pipefail
           if [[ -z "$SIGNING_KEY" || -z "$KEY_STORE_PASSWORD" || -z "$ALIAS" || -z "$KEY_PASSWORD" ]]; then
             echo "Missing signing secrets (SIGNING_KEY / KEY_STORE_PASSWORD / ALIAS / KEY_PASSWORD)" >&2
             exit 1
           fi
+          printf '%s' "$SIGNING_KEY" | tr -cd 'A-Za-z0-9+/=' | base64 -d > app/fork-release.jks
+          keytool -list -keystore app/fork-release.jks -storepass "$KEY_STORE_PASSWORD" >/dev/null
           cat > app/keystore.properties <<EOF
-          keyBase64=${SIGNING_KEY}
+          storeFile=fork-release.jks
           storePassword=${KEY_STORE_PASSWORD}
           keyAlias=${ALIAS}
           keyPassword=${KEY_PASSWORD}
