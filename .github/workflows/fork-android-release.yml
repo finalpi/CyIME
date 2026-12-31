@@ -145,6 +145,14 @@ jobs:
           restore-keys: |
             fork-cmake-arm64-${{ runner.os }}-
 
+      - name: Cache Robolectric Maven repo
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: fork-m2-${{ runner.os }}-${{ hashFiles('app/build.gradle.kts') }}
+          restore-keys: |
+            fork-m2-${{ runner.os }}-
+
       - name: Run Targeted T9 & Guard Unit Tests
         run: |
           ./gradlew :app:testDebugUnitTest \
@@ -178,7 +186,9 @@ jobs:
           EOF
 
       - name: Build Signed Release APK (arm64-v8a)
-        run: ./gradlew assembleRelease -PforkArm64Only=true --no-daemon
+        # Upstream models release currently omits libcytranslate-*.so (see DEVELOPMENT.md);
+        # -Pcyime.emulatorCheck=true gracefully skips offline-translate lib when absent while still bundling it if published later.
+        run: ./gradlew assembleRelease -PforkArm64Only=true -Pcyime.emulatorCheck=true --no-daemon
 
       - name: Package & Verify APK Signature
         id: pkg
