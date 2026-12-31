@@ -1139,7 +1139,11 @@ bool T9DecodeJoint(const T9ScriptQuery& q, const T9ScriptOptions& o, bool (*is_n
       }
       // Further whole-input sentences only from t9/more_sentences_min_keys keys on: on short input they
       // are weak alternatives that push dictionary words (的, 觉得) out of the first four places.
-      if (!sentences->empty() && total < o.t9_more_sentences_min_keys_ && !extra) break;
+      if (!sentences->empty() && total < o.t9_more_sentences_min_keys_ && !extra &&
+          !rime::fork_t9::AllowSecondShortWholeWord(
+              nine_keys, total, o.t9_more_sentences_min_keys_, sentences->size(),
+              path.sentence.components().size(),
+              cyime::SafeDistance(path.sentence.text().begin(), path.sentence.text().end()))) break;
       // The next sentence is too far behind: the place goes to the words, not to a sentence further down (a
       // completed one taken here would also drop out of the words).
       if (!sentences->empty() && !extra && far_behind(item.first)) break;
@@ -1544,13 +1548,16 @@ bool T9DecodeJoint(const T9ScriptQuery& q, const T9ScriptOptions& o, bool (*is_n
   }
   // Whole-input dictionary phrases bypass the prefix beam (26-key initials: the beam ranks prefixes by
   // single-character weight and can drop 化妆品 for hzp before the word model sees it).
-  if (o.t9_whole_input_phrases_ > 0) {
-    auto whole = dict->Lookup(syllables, 0, &q.translator->blacklist(), false, 0.0, 0, false, false);
+  const size_t whole_phrases = rime::fork_t9::WholeInputPhrasesBudget(
+      o.t9_whole_input_phrases_, nine_keys, !shorthand, total);
+  if (whole_phrases > 0) {
+    const size_t min_end = o.t9_whole_input_phrases_ > 0 ? 0 : total;
+    auto whole = dict->Lookup(syllables, 0, &q.translator->blacklist(), false, 0.0, min_end, false, false);
     if (whole) {
       auto bucket = whole->find(static_cast<int>(total));
       if (bucket != whole->end()) {
         auto& list = graph[0][static_cast<int>(total)];
-        for (size_t n = 0; n < o.t9_whole_input_phrases_ && !bucket->second.exhausted(); ++n) {
+        for (size_t n = 0; n < whole_phrases && !bucket->second.exhausted(); ++n) {
           auto entry = bucket->second.Peek();
           if (!entry->IsPredictiveMatch() && q.TonesAllow(0, total, *entry) &&
               std::none_of(list.begin(), list.end(), [&](const an<DictEntry>& x) { return x->text == entry->text; }))
@@ -2015,7 +2022,10 @@ bool T9DecodeJoint(const T9ScriptQuery& q, const T9ScriptOptions& o, bool (*is_n
             unmatched -= static_cast<double>(completed.first);
             score += o.t9_tail_completion_weight_ * static_cast<double>(completed.second);
           }
-          score -= spelling_penalty * std::max(0.0, unmatched);
+          score -= rime::fork_t9::EffectiveSpellingPenalty(
+              spelling_penalty, nine_keys,
+              start.first == 0 && static_cast<size_t>(end.first) == total && !previous->entry,
+              total, entry->code.size(), unmatched, entry->commit_count);
           bool by_initials = previous->shorthand;
           double paid = previous->paid;
           if (!shorthand_cost.empty()) {
@@ -2255,7 +2265,9 @@ bool T9DecodeJoint(const T9ScriptQuery& q, const T9ScriptOptions& o, bool (*is_n
     const auto word_alone = [&](const an<DictEntry>& entry, size_t from, size_t to) {
       const auto& lm = lm_entry_of(entry);
       double value = lm.reading + lm.learned -
-                     spelling_penalty * std::max(0.0, static_cast<double>(to - from) - entry->quality_len);
+                     rime::fork_t9::EffectiveSpellingPenalty(
+                         spelling_penalty, nine_keys, from == 0 && to == total, total,
+                         entry->code.size(), static_cast<double>(to - from) - entry->quality_len, entry->commit_count);
       if (lm.parts.empty()) value += o.t9_ngram_->LogProb(::T9NgramModel::kUnseen, lm.id);
       for (const int32_t part : lm.parts) value += o.t9_ngram_->LogProb(::T9NgramModel::kUnseen, part);
       return value;
@@ -2989,8 +3001,9 @@ bool T9DecodeJoint(const T9ScriptQuery& q, const T9ScriptOptions& o, bool (*is_n
     // never moved on nine keys; the user layer λ alone gives a pick 5%). One syllable typed in full is a whole input
     // like a word is.
     auto spelled_word = [&](const an<DictEntry>& entry) {
-      return cyime::SafeDistance(entry->text.begin(), entry->text.end()) >= 1 &&
-             entry->quality_len + 1e-9 >= static_cast<double>(total);
+      return rime::fork_t9::EligibleLearnedWholeEntry(
+          nine_keys, total, cyime::SafeDistance(entry->text.begin(), entry->text.end()),
+          entry->quality_len, entry->commit_count);
     };
     // A learned word may be shown through words of the model (是要 = 是 + 要, the better segmentation of the same
     // text and spelling), so learned words are matched by the line's text and spelling.
