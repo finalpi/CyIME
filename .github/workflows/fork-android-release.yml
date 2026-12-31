@@ -143,6 +143,7 @@ jobs:
         run: |
           ./gradlew :app:testDebugUnitTest \
             --tests "com.kingzcheung.xime.rime.ForkT9OptimizationsTest" \
+            --tests "com.kingzcheung.xime.security.InstallIntegrityTest" \
             --tests "com.kingzcheung.xime.settings.LayoutCheckGuardTest" \
             --tests "com.kingzcheung.xime.ui.keyboard.CandidateStrokeFilterTest" \
             --tests "com.kingzcheung.xime.rime.T9*" \

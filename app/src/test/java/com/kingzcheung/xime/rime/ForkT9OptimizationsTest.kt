@@ -1,5 +1,6 @@
 package com.kingzcheung.xime.rime
 
+import com.kingzcheung.xime.security.InstallIntegrity
 import com.kingzcheung.xime.ui.keyboard.ForkT9Assist
 import com.kingzcheung.xime.ui.keyboard.ForkT9Perf
 import org.junit.Assert.assertEquals
@@ -55,5 +56,12 @@ class ForkT9OptimizationsTest {
         }
         ForkT9Wakeup.notifyReady()
         assertEquals(1, calls)
+    }
+
+    @Test
+    fun installIntegrityTrustsForkSigningCertificate() {
+        val forkCert = "d59136161c626b9c96fa52a66b9f0145e6b5e53fb325987ba8147eeebec032bb"
+        assertEquals(InstallIntegrity.Result.OFFICIAL, InstallIntegrity.classify(listOf(forkCert), listOf(forkCert)))
+        assertEquals(InstallIntegrity.Result.FOREIGN, InstallIntegrity.classify(listOf("f".repeat(64)), emptyList()))
     }
 }
