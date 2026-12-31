@@ -3227,7 +3227,7 @@ fun KeyboardView(
                                     onStroke = ::addCandidateStroke,
                                     onDrawing = { strokeDrawing = it },
                                     onInk = ::updateCandidateStrokeInk,
-                                    isT9 = keyboardState is KeyboardLayoutState.T9Pinyin,
+                                    isT9 = layoutTraits.tap == com.kingzcheung.xime.settings.TapCode.DIGIT,
                                 )
                             ) {
                             KeyboardLayoutScreen(

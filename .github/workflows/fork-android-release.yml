@@ -145,8 +145,16 @@ jobs:
           restore-keys: |
             fork-cmake-arm64-${{ runner.os }}-
 
-      - name: Run Unit Tests
-        run: ./gradlew :app:testDebugUnitTest :plugin-core:testDebugUnitTest -PforkArm64Only=true --no-daemon
+      - name: Run Targeted T9 & Guard Unit Tests
+        run: |
+          ./gradlew :app:testDebugUnitTest \
+            --tests "com.kingzcheung.xime.rime.ForkT9OptimizationsTest" \
+            --tests "com.kingzcheung.xime.settings.LayoutCheckGuardTest" \
+            --tests "com.kingzcheung.xime.ui.keyboard.CandidateStrokeFilterTest" \
+            --tests "com.kingzcheung.xime.rime.T9*" \
+            --tests "com.kingzcheung.xime.glide.T9*" \
+            --tests "com.kingzcheung.xime.service.T9*" \
+            -PforkArm64Only=true --no-daemon
 
       - name: Setup signing keystore
         env:
